@@ -39,11 +39,34 @@ func NewNumericDate(t time.Time) *NumericDate {
 	return &NumericDate{t.Truncate(TimePrecision)}
 }
 
+// maxNumericDateSeconds bounds the whole-second part of a NumericDate.
+// time.Unix adds an internal offset (the number of seconds between year 1
+// and the Unix epoch) before converting to its own representation; a
+// seconds value close enough to the int64 range wraps during that
+// addition even though it does not overflow int64 by itself. Values
+// within this bound stay far enough from int64's own limits that no
+// internal arithmetic can wrap, while still covering many millions of
+// years in either direction - far beyond any realistic claim.
+const maxNumericDateSeconds = 1 << 61
+
 // newNumericDateFromSeconds creates a new *NumericDate out of a float64 representing a
 // UNIX epoch with the float fraction representing non-integer seconds.
-func newNumericDateFromSeconds(f float64) *NumericDate {
+func newNumericDateFromSeconds(f float64) (*NumericDate, error) {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return nil, fmt.Errorf("jwt: numeric date value is not a finite number: %v", f)
+	}
+
 	round, frac := math.Modf(f)
-	return NewNumericDate(time.Unix(int64(round), int64(frac*1e9)))
+
+	if round > maxNumericDateSeconds || round < -maxNumericDateSeconds {
+		// Converting a float64 outside the int64 range to int64 is
+		// implementation-defined and, in practice, wraps rather than
+		// saturating; reject it instead of silently producing an
+		// arbitrary time from a claim that is clearly not a real date.
+		return nil, fmt.Errorf("jwt: numeric date value out of range: %v", f)
+	}
+
+	return NewNumericDate(time.Unix(int64(round), int64(frac*1e9))), nil
 }
 
 // MarshalJSON is an implementation of the json.RawMessage interface and serializes the UNIX epoch
@@ -91,7 +114,10 @@ func (date *NumericDate) UnmarshalJSON(b []byte) (err error) {
 		return fmt.Errorf("could not convert json number value to float: %w", err)
 	}
 
-	n := newNumericDateFromSeconds(f)
+	n, err := newNumericDateFromSeconds(f)
+	if err != nil {
+		return err
+	}
 	*date = *n
 
 	return nil

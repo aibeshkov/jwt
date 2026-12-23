@@ -179,6 +179,15 @@ func (p *Parser) ParseUnverified(tokenString string, claims Claims) (token *Toke
 		} else {
 			err = dec.Decode(&claims)
 		}
+		if err == nil && dec.More() {
+			// Unlike json.Unmarshal (used in the default, non-JSONNumber
+			// path above), json.Decoder.Decode only consumes a single
+			// top-level JSON value and does not itself reject anything
+			// left over afterwards. Without this check, a validly signed
+			// token whose claims segment has extra trailing JSON content
+			// would decode successfully only in this mode.
+			err = fmt.Errorf("unexpected data after top-level JSON value in claims")
+		}
 	}
 	if err != nil {
 		return token, parts, newError("could not JSON decode claim", ErrTokenMalformed, err)
